@@ -3429,7 +3429,11 @@ public:
                                 // while Draw's vert_min_next_x advances by _adv (smaller),
                                 // causing highlight rects to drift away from visible glyphs.
                                 if ( advance > 0 && hcl < len ) {
-                                    if ( getJLReqVertClass(text[hcl]) == JLREQ_VERT_OTHER ) {
+                                    int double_dash_advance = getHorizontalDoubleDashAdvance(
+                                        _hb_font, text, len, glyph_info, hg, glyph_count);
+                                    if ( double_dash_advance ) {
+                                        advance = FONT_METRIC_TO_PX(double_dash_advance);
+                                    } else if ( getJLReqVertClass(text[hcl]) == JLREQ_VERT_OTHER ) {
                                         hb_position_t h_adv = hb_font_get_glyph_h_advance(
                                             _hb_font, glyph_info[hg].codepoint);
                                         if ( h_adv > 0 )
@@ -4943,6 +4947,9 @@ public:
                         }
                         int w = 0;
                         lInt32 w_64 = 0;
+                        int double_dash_advance = is_vertical_draw && item->bmp_pixelformat != 4
+                            ? getHorizontalDoubleDashAdvance(_hb_font, text, len, glyph_info, i, glyph_count)
+                            : 0;
                         int vert_natural_adv = _size; // font's natural vertical advance (em default)
                         if ( glyph_pos[i].x_advance ) {
                             w_64 = glyph_pos[i].x_advance + _synth_weight_strength;
@@ -4967,6 +4974,8 @@ public:
                                 }
                             }
                         }
+                        if (double_dash_advance)
+                            w = FONT_METRIC_TO_PX(double_dash_advance);
                         #ifdef DEBUG_DRAW_TEXT
                             printf("%x(x=%d+%d,w=%d) ", glyph_info[i].codepoint, x,
                                 item->origin_x + FONT_METRIC_TO_PX(glyph_pos[i].x_offset), w);
@@ -5196,8 +5205,8 @@ public:
                                     if (cluster < (lUInt32)len && needsVerticalRotation90CW(text[cluster])) {
                                         hb_codepoint_t nominal = 0;
                                         bool has_nominal = hb_font_get_glyph(_hb_font, text[cluster], 0, &nominal) != 0;
-                                        // Rotate only when cmap lookup succeeds AND +vert left the glyph unchanged.
-                                        if (has_nominal && nominal != 0 && glyph_info[i].codepoint == nominal) {
+                                        // A substitution can still be horizontal when it composes two em dashes.
+                                        if (double_dash_advance || (has_nominal && nominal != 0 && glyph_info[i].codepoint == nominal)) {
                                             // Bearing-correct placement of the rotated glyph.
                                             //
                                             // 90° CW rotation about the em-square centre maps the
@@ -5215,10 +5224,12 @@ public:
                                             // rotation) in the em column (width=_size).
                                             // The formula _baseline - origin_y depends on where the
                                             // glyph sits in the em square, which varies between fonts.
-                                            int correct_x = is_vert_mark
+                                            int correct_x = (is_vert_mark || double_dash_advance)
                                                 ? x + (_size - bh) / 2
                                                 : x + _baseline - item->origin_y;
-                                            int correct_y = y + _size - item->origin_x - bw;
+                                            int correct_y = double_dash_advance
+                                                ? y + (w - bw) / 2
+                                                : y + _size - item->origin_x - bw;
                                             if (correct_y < y) correct_y = y;
                                             int rot_gx = correct_x - (bw - bh) / 2;
                                             int rot_gy = correct_y - (bh - bw) / 2;
