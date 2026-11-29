@@ -21,7 +21,13 @@
 struct FT_FaceRec_;
 typedef struct FT_FaceRec_ * FT_Face;
 typedef struct hb_font_t hb_font_t;
+struct hb_glyph_info_t;
 class LVDrawBuf;
+
+// Return the inline advance in 26.6 units when a double-em dash ligature
+// still has a horizontal outline after vertical shaping, or zero otherwise.
+int getHorizontalDoubleDashAdvance(hb_font_t * font, const lChar32 * text, int len,
+        const hb_glyph_info_t * glyphs, int index, int count);
 
 // Paint CSS text decorations for a run laid out on a vertical inline axis.
 // Kept in the fork-only implementation so the upstream font manager only

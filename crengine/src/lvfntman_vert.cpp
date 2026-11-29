@@ -27,6 +27,29 @@
 #include FT_FREETYPE_H
 #include <hb.h>
 
+int getHorizontalDoubleDashAdvance(hb_font_t * font, const lChar32 * text, int len,
+        const hb_glyph_info_t * glyphs, int index, int count)
+{
+    unsigned int start = glyphs[index].cluster;
+    if (len < 2 || start >= (unsigned int)(len - 1)
+            || text[start] != 0x2014 || text[start + 1] != 0x2014)
+        return 0;
+
+    unsigned int end = index + 1 < count ? glyphs[index + 1].cluster : (unsigned int)len;
+    if (end != start + 2 || (index > 0 && glyphs[index - 1].cluster == start))
+        return 0;
+
+    // Iansui composes U+2014 U+2014 into U+2E3A via ccmp, but does not
+    // substitute that glyph in vert. A font-supplied vertical ligature is
+    // already taller than it is wide and keeps its normal advance.
+    hb_codepoint_t glyph = glyphs[index].codepoint;
+    hb_glyph_extents_t ink;
+    if (!hb_font_get_glyph_extents(font, glyph, &ink) || ink.width <= abs(ink.height) || ink.height == 0)
+        return 0;
+    int advance = hb_font_get_glyph_h_advance(font, glyph);
+    return advance > 0 ? advance : 0;
+}
+
 bool drawVerticalTextDecorations(
         LVDrawBuf * buf, int x, int y, int width, int advance,
         int font_size, int font_height, int thickness,
