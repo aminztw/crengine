@@ -26,19 +26,21 @@ static bool isAsciiAlphaNumeric(lChar32 ch)
         || (ch >= U'a' && ch <= U'z');
 }
 
-static bool isTcyConnectedPunctuation(lChar32 ch)
-{
-    return ch == U'.' || ch == U',' || ch == U':' || ch == U'/'
-        || ch == U'\\' || ch == U'-' || ch == U'_' || ch == U'@'
-        || ch == U'?' || ch == U'&' || ch == U'=' || ch == U'%' || ch == U'#';
-}
-
-// Punctuation connects tokens in 3.14 or AB-12, but not at the end of "OK.".
+// Keep phrases such as "I am" and "I have 3D books" together, even
+// across inline styles. CJK text and full-width punctuation delimit phrases.
 static bool hasTcyNeighbor(const lChar32 *text, int length, int pos, int step)
 {
-    while ( pos >= 0 && pos < length && isTcyConnectedPunctuation(text[pos]) )
-        pos += step;
-    return pos >= 0 && pos < length && isAsciiAlphaNumeric(text[pos]);
+    for ( ; pos >= 0 && pos < length; pos += step ) {
+        lChar32 ch = text[pos];
+        if ( isAsciiAlphaNumeric(ch) )
+            return true;
+        // Skip ASCII spaces and punctuation, non-breaking spaces and smart quotes.
+        if ( (ch < U' ' || ch > U'~') && ch != U'\t' && ch != 0x00A0
+                && ch != 0x202F && ch != 0x2018 && ch != 0x2019
+                && ch != 0x201C && ch != 0x201D )
+            break;
+    }
+    return false;
 }
 
 // Adjust the cumulative advances in one pass before line fitting. Read the
