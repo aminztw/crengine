@@ -90,7 +90,10 @@ static void markVerticalAutoTcyRuns(LVFormatter *fmt)
 
 bool verticalTextDebugEnabled()
 {
-    return getenv("KO_DEBUG_VERT_BG") != NULL;
+    static int enabled = -1;
+    if ( enabled < 0 )
+        enabled = getenv("KO_DEBUG_VERT_BG") != NULL ? 1 : 0;
+    return enabled != 0;
 }
 
 static bool verticalSpacingDebugEnabled()
@@ -1996,28 +1999,21 @@ void applyVerticalFrmlineDimensions(LVFormatter * fmt, formatted_line_t * frmlin
     for ( int i=0; i<frmline->word_count; i++ ) {
         formatted_word_t * word = &frmline->words[i];
         int advance = (int)word->width;
-        if ( word->flags & (LTEXT_WORD_IS_IMAGE | LTEXT_WORD_IS_INLINE_BOX) )
+        if ( word->flags & (LTEXT_WORD_IS_IMAGE | LTEXT_WORD_IS_INLINE_BOX) ) {
             advance = (int)word->o.height;
+            if ( (word->flags & LTEXT_WORD_IS_IMAGE) && (int)word->width > col_width )
+                col_width = (int)word->width;
+            if ( (int)word->src_text_index < fmt->m_pbuffer->srctextlen ) {
+                src_text_fragment_t * src = &fmt->m_pbuffer->srctext[word->src_text_index];
+                if ( (src->flags & LTEXT_SRC_IS_OBJECT)
+                        && (src->o.objflags & LTEXT_OBJECT_IS_ORTHOGONAL_SPACER)
+                        && (int)word->o.height > col_width )
+                    col_width = word->o.height;
+            }
+        }
         int end = (int)frmline->x + (int)word->x + advance;
         if ( end > frmline->inline_end )
             frmline->inline_end = end;
-
-        // Every replaced inline establishes cross-axis space. In particular,
-        // a decorative image mixed with text may be wider than the strut.
-        // word->width is its physical screen-X extent; o.height is its
-        // inline screen-Y advance.
-        if ( (word->flags & LTEXT_WORD_IS_IMAGE) && (int)word->width > col_width )
-            col_width = (int)word->width;
-
-        // A width-specified orthogonal inline similarly reserves cross-axis
-        // space while remaining transparent to inline-axis wrapping.
-        if ( (int)word->src_text_index >= fmt->m_pbuffer->srctextlen )
-            continue;
-        src_text_fragment_t * src = &fmt->m_pbuffer->srctext[word->src_text_index];
-        if ( (src->flags & LTEXT_SRC_IS_OBJECT)
-                && (src->o.objflags & LTEXT_OBJECT_IS_ORTHOGONAL_SPACER)
-                && (int)word->o.height > col_width )
-            col_width = word->o.height;
     }
     if ( frmline->word_count == 1 ) {
         formatted_word_t * w0 = &frmline->words[0];

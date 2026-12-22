@@ -865,6 +865,9 @@ public:
     /// different local() targets. Returns false if no such family exists.
     virtual bool RegisterDocumentFontAlias(int /*documentId*/, lString8 /*alias*/, lString8 /*localName*/, int /*docFragmentIdx*/ = -1) { return false; }
 
+    /// Returns true if any font face or alias in the registry for documentId is scoped to specific DocFragments.
+    virtual bool hasDocFragmentScopedFonts(int /*documentId*/) { return false; }
+
     /// Set the primary reading font used as the step-2 fallback for all generic families.
     virtual void SetPrimaryFont( lString8 /*face*/ ) {}
     /// Set the fallback font for the CSS generic family the given face belongs to.

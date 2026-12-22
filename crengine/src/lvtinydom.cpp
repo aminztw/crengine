@@ -19131,9 +19131,11 @@ bool tinyNodeCollection::updateLoadedStyles( bool enabled )
                 // Each DocFragment may declare @font-face rules scoped to itself.
                 // Clear the style→font cache at each boundary so nodes in later
                 // DocFragments re-resolve against their own DocFragment's font scope
-                // rather than reusing a resolution from a prior DocFragment.
+                // rather than reusing a resolution from a prior DocFragment, but only
+                // when the document actually has DocFragment-scoped fonts.
                 if ( buf[j].getNodeId() == el_DocFragment ) {
-                    _fontMap.clear();
+                    if ( fontMan && fontMan->hasDocFragmentScopedFonts(getFontContextDocIndex()) )
+                        _fontMap.clear();
                     currentDocFragmentIdx = (int)buf[j].getNodeIndex();
                 }
                 lUInt16 style = getNodeStyleIndex( buf[j]._handle._dataIndex );
@@ -21478,8 +21480,9 @@ void ldomNode::initNodeStyle(int docFragmentIdx)
             // by style index only, not by DocFragment, so clear it at each
             // DocFragment boundary: a style shared with a prior DocFragment must
             // not reuse a font that was resolved under that other DocFragment's
-            // @font-face scope.
-            getDocument()->_fontMap.clear();
+            // @font-face scope, but only when the document actually has DocFragment-scoped fonts.
+            if ( fontMan && fontMan->hasDocFragmentScopedFonts(getDocument()->getFontContextDocIndex()) )
+                getDocument()->_fontMap.clear();
         }
         if ( isRoot() || getParentNode()->isRoot() )
         {
@@ -22975,23 +22978,39 @@ int ldomNode::renderFinalBlock(  LFormattedTextRef & frmtext, RenderRectAccessor
     // The reduction is applied to every column of the paragraph.  That is needed
     // for a decorated parent block: each column must leave room for its physical
     // top and bottom edges instead of allowing text to overwrite the bottom inset.
+    bool vert_allow_light_formatting = true;
     {
         css_writing_mode_t wm = (css_writing_mode_t)effective_writing_mode;
         if (css_wm_is_vertical(wm)) {
             CSSLogical L(wm);
+            css_style_ref_t self_style = getStyle();
             int bvo = fmt->getX();
             int bie = 0;
-            bvo += measureBorder(this, L.brdIS());   // inline-start border (border-top)
-            bvo += lengthToPx(this, getStyle()->padding[L.padIS()], fmt->getWidth());  // padding-top
-            bie += measureBorder(this, L.brdIE());   // inline-end border (border-bottom)
-            bie += lengthToPx(this, getStyle()->padding[L.padIE()], fmt->getWidth());  // padding-bottom
+            int self_brd_is = measureBorder(this, L.brdIS());   // inline-start border (border-top)
+            int self_brd_ie = measureBorder(this, L.brdIE());   // inline-end border (border-bottom)
+            bvo += self_brd_is;
+            if (self_style->padding[L.padIS()].value != 0)
+                bvo += lengthToPx(this, self_style->padding[L.padIS()], fmt->getWidth());  // padding-top
+            bie += self_brd_ie;
+            if (self_style->padding[L.padIE()].value != 0)
+                bie += lengthToPx(this, self_style->padding[L.padIE()], fmt->getWidth());  // padding-bottom
+            lUInt32 self_bg = self_style->background_color.type == css_val_color
+                ? self_style->background_color.value : self_style->color.value;
+            bool has_box_decorations = (self_brd_is > 0 || self_brd_ie > 0
+                || measureBorder(this, L.brdBS()) > 0 || measureBorder(this, L.brdBE()) > 0
+                || !IS_COLOR_FULLY_TRANSPARENT(self_bg)
+                || !self_style->background_image.empty());
+            bool in_inline_or_table_box = (self_style->display == css_d_table_cell
+                || self_style->display == css_d_table_caption);
             for (ldomNode* cur = getParentNode(); cur != NULL && cur->isElement(); cur = cur->getParentNode()) {
+                lUInt16 cur_id = cur->getNodeId();
                 // Stop accumulating bvo when we hit the ruby inline box.
                 // Its getX() encodes the Y position of the ruby group in the outer
                 // column; including it would reduce page_h for ruby table cells,
                 // causing base characters to wrap into separate columns and appear
                 // side-by-side (horizontal) instead of stacked vertically.
-                if (cur->getNodeId() == el_inlineBox) {
+                if (cur_id == el_inlineBox) {
+                    in_inline_or_table_box = true;
                     ldomNode * p = cur->getParentNode();
                     if (p) {
                         css_style_ref_t ps = p->getStyle();
@@ -22999,30 +23018,36 @@ int ldomNode::renderFinalBlock(  LFormattedTextRef & frmtext, RenderRectAccessor
                             break;
                     }
                 }
+                int cur_rm = cur->getRendMethod();
+                if (cur_rm >= erm_table) {
+                    in_inline_or_table_box = true;
+                }
                 RenderRectAccessor cur_fmt(cur);
                 css_style_ref_t cur_style = cur->getStyle();
                 css_writing_mode_t cur_writing_mode = cur_style->writing_mode;
-                if (cur_writing_mode == css_wm_inherit) {
-                    for (ldomNode *p = cur->getParentNode(); p && p->isElement(); p = p->getParentNode()) {
-                        css_style_ref_t parent_style = p->getStyle();
-                        if (!parent_style.isNull() && parent_style->writing_mode != css_wm_inherit) {
-                            cur_writing_mode = parent_style->writing_mode;
-                            break;
-                        }
-                    }
-                }
-                // Synthetic nodes may not have an explicitly styled ancestor;
-                // in that case they share the final block's resolved mode.
                 if (cur_writing_mode == css_wm_inherit)
-                    cur_writing_mode = (css_writing_mode_t)effective_writing_mode;
+                    cur_writing_mode = wm;
                 CSSLogical curL(cur_writing_mode);
                 bvo += cur_fmt.getX();
-                bie += measureBorder(cur, curL.brdIE());
-                bie += lengthToPx(cur, cur_style->padding[curL.padIE()], cur_fmt.getWidth());
+                int cur_brd_ie = measureBorder(cur, curL.brdIE());
+                bie += cur_brd_ie;
+                if (cur_style->padding[curL.padIE()].value != 0)
+                    bie += lengthToPx(cur, cur_style->padding[curL.padIE()], cur_fmt.getWidth());
+                if (!has_box_decorations && cur_id != el_body && cur_id != el_html && cur_id != el_DocFragment) {
+                    lUInt32 cur_bg = cur_style->background_color.type == css_val_color
+                        ? cur_style->background_color.value : cur_style->color.value;
+                    if (cur_brd_ie > 0 || measureBorder(cur, curL.brdIS()) > 0
+                            || measureBorder(cur, curL.brdBS()) > 0 || measureBorder(cur, curL.brdBE()) > 0
+                            || !IS_COLOR_FULLY_TRANSPARENT(cur_bg)
+                            || !cur_style->background_image.empty()) {
+                        has_box_decorations = true;
+                    }
+                }
             }
             int inline_insets = bvo + bie;
             if (inline_insets > 0 && inline_insets < page_h)
                 page_h -= inline_insets;
+            vert_allow_light_formatting = !has_box_decorations && !in_inline_or_table_box;
         }
     }
     // Save or restore outer floats footprint (it is only provided
@@ -23038,12 +23063,11 @@ int ldomNode::renderFinalBlock(  LFormattedTextRef & frmtext, RenderRectAccessor
         float_footprint->restore( this, (lUInt16)width );
     }
     // Resolve writing_mode before deciding whether light formatting is safe.
-    // In vertical text, alignLineHorizontalVerticalPostPass() establishes JFM
-    // positions and the used inline extent. Skipping it during initial layout
-    // and running it only before paint gives layout and paint two different
-    // geometries, so vertical final blocks must be fully formatted once and
-    // kept reusable.
-    if ( !getDocument()->isRendered() && !css_wm_is_vertical(effective_writing_mode) ) {
+    // For undecorated vertical blocks outside inline/table containers, column
+    // widths and column counts are identical under light formatting; only blocks
+    // with borders/backgrounds or inside inline/table boxes need exact inline_end
+    // during initial layout.
+    if ( !getDocument()->isRendered() && (!css_wm_is_vertical(effective_writing_mode) || vert_allow_light_formatting) ) {
         // Full rendering in progress: avoid some uneeded work that
         // is only needed when we'll be drawing the formatted text
         // (like alignLign()): this will mark it as not reusable, and

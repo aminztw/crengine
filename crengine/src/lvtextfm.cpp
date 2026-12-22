@@ -38,6 +38,14 @@
 #include <hb.h>
 #endif
 
+static bool verticalMarksDebugEnabled()
+{
+    static int enabled = -1;
+    if ( enabled < 0 )
+        enabled = getenv("CRE_LOG_VERT_MARKS") ? 1 : 0;
+    return enabled != 0;
+}
+
 #if (USE_FRIBIDI==1)
 #include <fribidi.h>
 #endif
@@ -2263,15 +2271,11 @@ public:
                         if ( lastDirection < 0 )
                             hints |= LFNT_HINT_DIRECTION_IS_RTL;
                     }
-                    int max_width_for_measure = 0x7FFF; //pbuffer->width,
-                    if ( css_wm_is_vertical(m_writing_mode) ) {
-                        max_width_for_measure = m_pbuffer->page_height;
-                    }
                     int chars_measured = lastFont->measureText(
                             m_text + start,
                             len,
                             widths, flags,
-                            max_width_for_measure,
+                            0x7FFF, //pbuffer->width,
                             '?',
                             lastSrc->lang_cfg,
                             lastLetterSpacing,
@@ -7013,7 +7017,7 @@ void LFormattedText::Draw( LVDrawBuf * buf, int x, int y, ldomMarkedRangeList * 
                         // needing a per-glyph offset lookup.
                         if (is_vertical) {
                             lvRect r = vertMarkRect(mark);
-                            if (getenv("CRE_LOG_VERT_MARKS")) {
+                            if (verticalMarksDebugEnabled()) {
                                 fprintf(stderr,
                                     "VERT_MARK line=(x:%d y:%d w:%d h:%d) "
                                     "mark=(%d,%d,%d,%d) screen=(%d,%d,%d,%d) "
@@ -7367,7 +7371,7 @@ void LFormattedText::Draw( LVDrawBuf * buf, int x, int y, ldomMarkedRangeList * 
                             vert_skip_draw = placement.skip_draw;
                             word_is_latin_in_vertical = placement.rotated;
                             word_is_exact_hanging = placement.exact_hanging;
-                            if (getenv("CRE_LOG_VERT_MARKS") && !vert_skip_draw) {
+                            if (verticalMarksDebugEnabled() && !vert_skip_draw) {
                                 fprintf(stderr,
                                     "VERT_GLYPH text=U+%04X line=(x:%d y:%d w:%d h:%d) "
                                     "word=(x:%d w:%d) screen=(%d,%d) draw_origin=(%d,%d)\n",

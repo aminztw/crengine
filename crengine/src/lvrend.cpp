@@ -101,7 +101,10 @@ static int resolveEffectiveDrawWritingMode(ldomNode *enode, LVDrawBuf &drawbuf)
 // small call-site changes instead of scattered condition details.
 static bool forkVerticalBoxDebugEnabled()
 {
-    return getenv("KO_DEBUG_VERT_BG") != NULL;
+    static int enabled = -1;
+    if ( enabled < 0 )
+        enabled = getenv("KO_DEBUG_VERT_BG") != NULL ? 1 : 0;
+    return enabled != 0;
 }
 
 static bool isForkVerticalBoxDebugClass(ldomNode *enode)
@@ -9980,15 +9983,15 @@ void renderBlockElementEnhanced( FlowState * flow, ldomNode * enode, int x, int 
                         const formatted_line_t * line = txform->GetLineInfo(li);
                         if ( line->inline_end > used_end )
                             used_end = line->inline_end;
-                        bool line_has_text = false;
-                        for (int wi = 0; wi < line->word_count; wi++) {
-                            const formatted_word_t * word = &line->words[wi];
-                            if (word->flags & LTEXT_WORD_IS_PAD)
-                                continue;
-                            line_has_text = true;
+                        if ( text_line_count <= 1 ) {
+                            for (int wi = 0; wi < line->word_count; wi++) {
+                                const formatted_word_t * word = &line->words[wi];
+                                if (word->flags & LTEXT_WORD_IS_PAD)
+                                    continue;
+                                text_line_count++;
+                                break;
+                            }
                         }
-                        if ( line_has_text )
-                            text_line_count++;
                     }
                     bool wrapped_full_end = text_line_count > 1;
                     if ( wrapped_full_end ) {

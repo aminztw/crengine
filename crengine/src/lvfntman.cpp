@@ -1706,13 +1706,19 @@ protected:
     // Fork-only: per-face TTB metrics cache for vertical-rl/lr rendering.
     LVFontVertGlyphMetricsCache      _vert_metrics_cache;
     LVFontVertBodyMetricsCache       _vert_body_metrics_cache;
+    lUInt64                          _vert_fe_present_mask = 0;
+    bool                             _vert_fe_mask_initialized = false;
     bool           _drawMonochrome;
     hinting_mode_t _hintingMode;
     kerning_mode_t _kerningMode;
     bool           _fallbackFontIsSet;
     LVFontRef      _fallbackFont;
+    bool           _fallbackFontPreservedIsSet;
+    LVFontRef      _fallbackFontPreserved;
     bool           _nextFallbackFontIsSet;
     LVFontRef      _nextFallbackFont;
+    bool           _nextFallbackFontPreservedIsSet;
+    LVFontRef      _nextFallbackFontPreserved;
     LVFontRef      _DecimalListItemFont;
     LVFontRef      _BulletListItemFont;
     int            _synth_weight; // fake/synthesized weight
@@ -1722,6 +1728,7 @@ protected:
     LVFontVariations _variations; // variable font axis values applied to this instance
 #if USE_HARFBUZZ==1
     hb_font_t* _hb_font;
+    LVFontVertOriginCache _hb_vert_origin_cache; // fork-only: TTB shaping sub-font
     hb_buffer_t* _hb_buffer;
     LVArray<hb_feature_t> _hb_features;
     // Fork (vertical-rl): tracks the is_vertical state _hb_features was built
@@ -1756,9 +1763,17 @@ public:
             _fallbackFontIsSet = false;
             _fallbackFont.Clear();
         }
+        if ( _fallbackFontPreserved.get() == ptr ) {
+            _fallbackFontPreservedIsSet = false;
+            _fallbackFontPreserved.Clear();
+        }
         if ( _nextFallbackFont.get() == ptr ) {
             _nextFallbackFontIsSet = false;
             _nextFallbackFont.Clear();
+        }
+        if ( _nextFallbackFontPreserved.get() == ptr ) {
+            _nextFallbackFontPreservedIsSet = false;
+            _nextFallbackFontPreserved.Clear();
         }
         if ( _DecimalListItemFont.get() == ptr )
             _DecimalListItemFont.Clear();
@@ -1769,8 +1784,12 @@ public:
     virtual void clearFontRefs() {
         _fallbackFontIsSet = false;
         _fallbackFont.Clear();
+        _fallbackFontPreservedIsSet = false;
+        _fallbackFontPreserved.Clear();
         _nextFallbackFontIsSet = false;
         _nextFallbackFont.Clear();
+        _nextFallbackFontPreservedIsSet = false;
+        _nextFallbackFontPreserved.Clear();
         _DecimalListItemFont.Clear();
         _BulletListItemFont.Clear();
     }
@@ -1780,6 +1799,8 @@ public:
     virtual void setFallbackFont( LVFontRef font ) {
         _fallbackFont = font;
         _fallbackFontIsSet = !font.isNull();
+        _fallbackFontPreserved = font;
+        _fallbackFontPreservedIsSet = !font.isNull();
         clearCache();
     }
 
@@ -1790,8 +1811,13 @@ public:
         // Returning a visually shrunk fallback there makes the ink smaller
         // while the slot advance stays unchanged, exaggerating and varying
         // the visible gaps between consecutive Japanese glyphs.
-        if ( preserve_size )
-            return fontMan->GetFallbackFont(_size, getWeight(), _italic!=0);
+        if ( preserve_size ) {
+            if ( _fallbackFontPreservedIsSet )
+                return _fallbackFontPreserved;
+            _fallbackFontPreserved = fontMan->GetFallbackFont(_size, getWeight(), _italic!=0);
+            _fallbackFontPreservedIsSet = true;
+            return _fallbackFontPreserved;
+        }
         if ( _fallbackFontIsSet )
             return _fallbackFont;
         _fallbackFont = fontMan->GetFallbackFont(_size, getWeight(), _italic!=0);
@@ -1806,14 +1832,21 @@ public:
     virtual void setNextFallbackFont( LVFontRef font ) {
         _nextFallbackFont = font;
         _nextFallbackFontIsSet = !font.isNull();
+        _nextFallbackFontPreserved = font;
+        _nextFallbackFontPreservedIsSet = !font.isNull();
         clearCache();
     }
 
     /// get next fallback font for this font (when it is already used as a fallback font)
     LVFontRef getNextFallbackFont(bool preserve_size=false) {
-        if ( preserve_size )
-            return fontMan->GetFallbackFont(
+        if ( preserve_size ) {
+            if ( _nextFallbackFontPreservedIsSet )
+                return _nextFallbackFontPreserved;
+            _nextFallbackFontPreserved = fontMan->GetFallbackFont(
                 _size, getWeight(), _italic!=0, _faceName);
+            _nextFallbackFontPreservedIsSet = true;
+            return _nextFallbackFontPreserved;
+        }
         if ( _nextFallbackFontIsSet )
             return _nextFallbackFont;
         _nextFallbackFont = fontMan->GetFallbackFont(_size, getWeight(), _italic!=0, _faceName);
@@ -1963,7 +1996,8 @@ public:
         , _underline_offset(0), _underline_thickness(0), _extra_metric(NULL)
         , _glyph_cache(globalCache), _drawMonochrome(false)
         , _hintingMode(HINTING_MODE_AUTOHINT), _kerningMode(KERNING_MODE_DISABLED)
-        , _fallbackFontIsSet(false), _nextFallbackFontIsSet(false)
+        , _fallbackFontIsSet(false), _fallbackFontPreservedIsSet(false)
+        , _nextFallbackFontIsSet(false), _nextFallbackFontPreservedIsSet(false)
         , _synth_weight(0), _synth_weight_strength(0), _synth_weight_half_strength(0)
         , _features(0)
         #if USE_HARFBUZZ==1
@@ -1996,10 +2030,27 @@ public:
         _rsbcache.clear();
         _vert_metrics_cache.clear();  // fork-only
         _vert_body_metrics_cache.clear();
+        _vert_fe_present_mask = 0;
+        _vert_fe_mask_initialized = false;
         #if USE_HARFBUZZ==1
         _glyph_cache2.clear();
         _width_cache2.clear();
         #endif
+    }
+
+    inline bool hasVertFEGlyph(lChar32 v) {
+        if (v < 0xFE10 || v > 0xFE48)
+            return FT_Get_Char_Index(_face, v) != 0;
+        if (!_vert_fe_mask_initialized) {
+            lUInt64 mask = 0;
+            for (lChar32 cp = 0xFE10; cp <= 0xFE48; cp++) {
+                if (FT_Get_Char_Index(_face, cp) != 0)
+                    mask |= (1ULL << (cp - 0xFE10));
+            }
+            _vert_fe_present_mask = mask;
+            _vert_fe_mask_initialized = true;
+        }
+        return (_vert_fe_present_mask & (1ULL << (v - 0xFE10))) != 0;
     }
 
     virtual lChar32 getHyphChar() {
@@ -2237,6 +2288,7 @@ public:
         // Also update HB load flags with the updated hinting mode.
         // We need this destroy/create, as only these will clear some internal HB caches
         // (ft_font->advance_cache, ft_font->cached_x_scale); hb_ft_font_set_load_flags will not.
+        _hb_vert_origin_cache.clear();
         if (_hb_font)
             hb_font_destroy(_hb_font);
         _hb_font = hb_ft_font_create(_face, NULL);
@@ -2433,6 +2485,7 @@ public:
 
         #if USE_HARFBUZZ==1
         if (FT_Err_Ok == error) {
+            _hb_vert_origin_cache.clear();
             if (_hb_font)
                 hb_font_destroy(_hb_font);
             _hb_font = hb_ft_font_create(_face, NULL);
@@ -2555,6 +2608,13 @@ public:
             return def_char;
         // If nothing found, let code be
         return code;
+    }
+
+    // TTB shaping goes through a sub-font that caches glyph v-origins.
+    hb_font_t * getHBShapingFont() {
+        if (HB_DIRECTION_IS_VERTICAL(hb_buffer_get_direction(_hb_buffer)))
+            return _hb_vert_origin_cache.getFont(_hb_font);
+        return _hb_font;
     }
 
     bool hbCalcCharWidth(struct LVCharPosInfo* posInfo, const struct LVCharTriplet& triplet, lChar32 def_char) {
@@ -3173,7 +3233,7 @@ public:
             auto subst_for_vert = [&](lChar32 ch) -> lChar32 {
                 if (!is_vertical_subst) return ch;
                 lChar32 v = getVertPresentationForm(ch);
-                if (v != ch && FT_Get_Char_Index(_face, v) != 0)
+                if (v != ch && hasVertFEGlyph(v))
                     return v;
                 return ch;
             };
@@ -3236,7 +3296,7 @@ public:
                 setupHBFeatures(is_vertical_hb);
 
             // Shape
-            hb_shape(_hb_font, _hb_buffer, _hb_features.ptr(), (unsigned int)_hb_features.length());
+            hb_shape(getHBShapingFont(), _hb_buffer, _hb_features.ptr(), (unsigned int)_hb_features.length());
 
             // Harfbuzz has guessed and set a direction even if we did not provide one.
             #ifdef DEBUG_MEASURE_TEXT
@@ -4617,7 +4677,7 @@ public:
             auto subst_for_vert_d = [&](lChar32 ch) -> lChar32 {
                 if (!is_vertical_subst_d) return ch;
                 lChar32 v = getVertPresentationForm(ch);
-                if (v != ch && FT_Get_Char_Index(_face, v) != 0)
+                if (v != ch && hasVertFEGlyph(v))
                     return v;
                 return ch;
             };
@@ -4701,7 +4761,7 @@ public:
             }
 
             // Shape
-            hb_shape(_hb_font, _hb_buffer, _hb_features.ptr(), (unsigned int)_hb_features.length());
+            hb_shape(getHBShapingFont(), _hb_buffer, _hb_features.ptr(), (unsigned int)_hb_features.length());
 
             // If direction is RTL, hb_shape() has reversed the order of the glyphs, so
             // they are in visual order and ready to be iterated and drawn. So,
@@ -5812,6 +5872,7 @@ public:
         LVLock lock(_mutex);
         clearCache();
         #if USE_HARFBUZZ==1
+        _hb_vert_origin_cache.clear();
         if (_hb_font) {
             hb_font_destroy(_hb_font);
             _hb_font = 0;
@@ -7047,6 +7108,23 @@ public:
                 if (_families[i]->faceAt(j).id() == id) return true;
         return false;
     }
+    bool hasDocFragmentScopedFonts(int documentId) const {
+        if (documentId < 0) return false;
+        for (int i = 0; i < _families.length(); i++) {
+            const LVFontFamily* fam = _families[i];
+            for (int j = 0; j < fam->faceCount(); j++) {
+                const LVFontFace& face = fam->faceAt(j);
+                if (face.documentId == documentId && !face.docFragmentIdxSet.empty())
+                    return true;
+            }
+        }
+        for (int i = 0; i < _aliases.length(); i++) {
+            const LVFontAlias* a = _aliases[i];
+            if (a->documentId == documentId && !a->docFragmentIdxSet.empty())
+                return true;
+        }
+        return false;
+    }
     // If a face with the given file_path+documentId is already registered,
     // add docFragmentIdx to its allowed set and return true.  Avoids reloading
     // the font file from disk/memory for repeat registrations from new DocFragments.
@@ -7534,7 +7612,7 @@ public:
             // So let's clear glyphs caches too.
             // Also reset the per-instance cached fallback font reference so every
             // live instance re-resolves it against the new fallback on next use.
-            _instance_cache.forEachFont([](LVFontRef& f) { f->setFallbackFont(LVFontRef()); });
+            _instance_cache.forEachFont([](LVFontRef& f) { f->setFallbackFont(LVFontRef()); f->setNextFallbackFont(LVFontRef()); });
             gc();
             clearGlyphCache();
         }
@@ -8543,6 +8621,12 @@ public:
             return false;
         _registry.registerAlias(alias, localName, documentId, docFragmentIdx);
         return true;
+    }
+
+    virtual bool hasDocFragmentScopedFonts(int documentId)
+    {
+        FONT_MAN_GUARD
+        return _registry.hasDocFragmentScopedFonts(documentId);
     }
 
     /// Load a font face, apply synthesis, cache the instance, and return it.

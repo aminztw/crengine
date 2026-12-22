@@ -6,6 +6,7 @@ if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "build type")
 endif()
 option(BUILD_SHARED_LIBS "build a shared library" ON)
+option(BUILD_TESTING "build regression tests" OFF)
 
 project(koreader LANGUAGES C CXX)
 
