@@ -159,7 +159,7 @@ void drawVerticalEmphasisMarks(
     LVDrawBuf * buf, formatted_line_t * frmline,
     src_text_fragment_t * srcline, formatted_word_t * word,
     LVFont * font, int y, int line_x, const lvRect & clip,
-    const VerticalDrawState & state);
+    const VerticalDrawState & state, bool centered_punct = false);
 
 // Vertical-mode image draw positioning (defined in lvtextfm_vert.cpp).
 // Computes (x0, y0) for an image word in vertical mode and advances the

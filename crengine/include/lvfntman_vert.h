@@ -120,6 +120,8 @@ enum JLReqVertClass {
                                     //   width = 2.0 em, align = middle.
                                     //   These spans TWO column slots; the font's
                                     //   glyph is designed to fill 2em of column depth.
+    JLREQ_VERT_CENTERED_PUNCT,      // CLReq centered vertical punctuation: 、 。 ， ． ： ；
+                                    //   width = 1.0 em, align = middle (when centered_punct is enabled)
     JLREQ_VERT_OTHER                // Latin/numerals/etc — rotation path or default
 };
 
@@ -127,7 +129,9 @@ enum JLReqVertClass {
 // returns JLREQ_VERT_VERT_MARK — that fork-only class is signalled separately
 // via LFNT_HINT_VERTICAL_MARK / isJapaneseHorizontalMark() at the call sites,
 // and only appears as a defensive case in the layout/glue switches below.
-JLReqVertClass getJLReqVertClass(lChar32 c);
+// When `centered_punct` is true, Traditional Chinese punctuation (、。，．：；)
+// is classified as JLREQ_VERT_CENTERED_PUNCT (full-em, centered).
+JLReqVertClass getJLReqVertClass(lChar32 c, bool centered_punct = false);
 
 // Per-class JFM layout (LuaTeX-ja jfm-ujisv.lua port).
 //
@@ -165,7 +169,7 @@ JLReqVertLayout getJLReqVertLayout(JLReqVertClass cls);
 // JLREQ_VERT_OTHER (chars not in jfm-ujisv — e.g. Latin glyphs reaching
 // this path via a buggy classifier or future extension), returns
 // `natural_advance_px` so the font's own advance is preserved.
-int getJLReqVertSlotWidth(lChar32 c, int em_px, int natural_advance_px);
+int getJLReqVertSlotWidth(lChar32 c, int em_px, int natural_advance_px, bool centered_punct = false);
 
 // Convenience: JFM in-slot shift (cwa) in the advance direction for `c`,
 // in pixels.  Implements `cwa = align * (fwidth - vadv)` from LuaTeX-ja
@@ -176,7 +180,7 @@ int getJLReqVertSlotWidth(lChar32 c, int em_px, int natural_advance_px);
 // Phase 3 applied.  Returns a NEGATIVE value for half-em classes with
 // align >= MIDDLE (shifting the glyph "backward" = up in tate to overlap the
 // previous slot), and 0 for a glyph that already fills its slot.
-int getJLReqVertCwa(lChar32 c, int em_px, int vadv_px);
+int getJLReqVertCwa(lChar32 c, int em_px, int vadv_px, bool centered_punct = false);
 
 // LuaTeX-ja vform table port (ltj-jfont.lua:945-957, ltj-pretreat.lua:171-175).
 //

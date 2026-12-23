@@ -103,7 +103,7 @@ extern const int gDOMVersionCurrent = DOM_VERSION_CURRENT;
 // increment to force complete reload/reparsing of old file
 // vwm6: discard page splits made before forced writing-mode boundary and
 // negative-margin fixes. Keep fork and upstream caches distinct.
-#define CACHE_FILE_FORMAT_VERSION "3.05.84k-vwm7"
+#define CACHE_FILE_FORMAT_VERSION "3.05.84k-vwm8"
 /// increment following value to force re-formatting of old book after load
 // 0x0036: vertical-rl page splitter uses a separate vert_split_page_h field
 //         (= page_width) for page-split boundaries while keeping page_h at
@@ -22923,12 +22923,14 @@ int ldomNode::renderFinalBlock(  LFormattedTextRef & frmtext, RenderRectAccessor
         effective_writing_mode = context_writing_mode;
     }
     bool writing_mode_is_resolved = effective_writing_mode != css_wm_inherit;
+    bool want_centered_vert_punct = STYLE_HAS_CR_HINT(getStyle(), CENTERED_VERT_PUNCT);
 
     if ( cache.get( this, f ) ) {
         // A reusable object may have been created by an earlier measurement
         // call that had no block-flow context and therefore treated `inherit`
         // as horizontal. Do not reuse it once layout supplies a resolved mode.
         if ( f->isReusable()
+                && f->GetCenteredVertPunct() == want_centered_vert_punct
                 && (!writing_mode_is_resolved
                     || f->GetWritingMode() == effective_writing_mode) ) {
             frmtext = f;
@@ -23117,6 +23119,7 @@ int ldomNode::renderFinalBlock(  LFormattedTextRef & frmtext, RenderRectAccessor
     // Format/render inner content: this makes lines and words, which are
     // cached into the LFormattedText and ready to be used for drawing
     // and text selection.
+    f->SetCenteredVertPunct(want_centered_vert_punct);
     if ( css_wm_is_vertical(effective_writing_mode) )
         configureVerticalCoverFormatting(this, f.get());
     int h = f->Format((lUInt16)width, (lUInt16)page_h, direction,

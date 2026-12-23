@@ -344,6 +344,7 @@ typedef struct
 
    // Writing mode (for Draw() to know vertical vs horizontal)
    lInt16                writing_mode;       /**< 0=inherit, 1=horizontal-tb, 2=vertical-rl, 3=vertical-lr */
+   bool                  centered_vert_punct;/**< CLReq centered vertical punctuation (-cr-hint: centered-vert-punct) */
 
    // Reusable after it is cached by ldomNode::renderFinalBlock()
    // (Usually true, except in a single case: first rendering of final block
@@ -537,6 +538,16 @@ public:
     int GetWritingMode()
     {
         return m_pbuffer->writing_mode;
+    }
+
+    void SetCenteredVertPunct(bool enabled)
+    {
+        m_pbuffer->centered_vert_punct = enabled;
+    }
+
+    bool GetCenteredVertPunct() const
+    {
+        return m_pbuffer->centered_vert_punct;
     }
 
     const src_text_fragment_t * GetSrcInfo(int index)

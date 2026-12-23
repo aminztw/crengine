@@ -149,13 +149,27 @@ bool isUniformVerticalIdeograph(lChar32 c)
 // DASH; this function returns those classes per the source.  Callers
 // who want the fork compensation must dispatch on
 // LFNT_HINT_VERTICAL_MARK *before* consulting JLReqVertClass.
-JLReqVertClass getJLReqVertClass(lChar32 c)
+JLReqVertClass getJLReqVertClass(lChar32 c, bool centered_punct)
 {
     // Fast path for CJK Unified Ideographs (main block + Ext A), the bulk of CJK
     // text. Stay within isUniformVerticalIdeograph() ranges: PUA gaiji, Yi and
     // presentation forms (e.g. U+FB01) must still classify as JLREQ_VERT_OTHER.
     if ((c >= 0x4E00 && c <= 0x9FFF) || (c >= 0x3400 && c <= 0x4DBF))
         return JLREQ_VERT_CJK_BODY;
+
+    if (centered_punct) {
+        switch (c) {
+            case 0x3001: // 、
+            case 0x3002: // 。
+            case 0xFF0C: // ，
+            case 0xFF0E: // ．
+            case 0xFF1A: // ：
+            case 0xFF1B: // ；
+                return JLREQ_VERT_CENTERED_PUNCT;
+            default:
+                break;
+        }
+    }
 
     // --- Opening brackets (class [1] in jfm-ujisv.lua) ---
     switch (c) {
@@ -353,6 +367,11 @@ JLReqVertLayout getJLReqVertLayout(JLReqVertClass cls)
             out.width_halves = 4;            // 2em (= 4 half-ems)
             out.align        = JLREQ_ALIGN_MIDDLE;
             break;
+        case JLREQ_VERT_CENTERED_PUNCT:
+            // CLReq centered vertical punctuation (、。，．：；) — full em, centred.
+            out.width_halves = 2;
+            out.align        = JLREQ_ALIGN_MIDDLE;
+            break;
         case JLREQ_VERT_OTHER:
             // Latin/numerals routed elsewhere; treat as full-em fallback
             break;
@@ -360,9 +379,9 @@ JLReqVertLayout getJLReqVertLayout(JLReqVertClass cls)
     return out;
 }
 
-int getJLReqVertSlotWidth(lChar32 c, int em_px, int natural_advance_px)
+int getJLReqVertSlotWidth(lChar32 c, int em_px, int natural_advance_px, bool centered_punct)
 {
-    JLReqVertClass cls = getJLReqVertClass(c);
+    JLReqVertClass cls = getJLReqVertClass(c, centered_punct);
     if (cls == JLREQ_VERT_OTHER)
         return natural_advance_px;        // not in jfm-ujisv → font's natural
     // Multi-em composite glyph: when +vrt2 substitutes a char with a
@@ -379,9 +398,9 @@ int getJLReqVertSlotWidth(lChar32 c, int em_px, int natural_advance_px)
     return (em_px * layout.width_halves) / 2;
 }
 
-int getJLReqVertCwa(lChar32 c, int em_px, int vadv_px)
+int getJLReqVertCwa(lChar32 c, int em_px, int vadv_px, bool centered_punct)
 {
-    JLReqVertLayout layout = getJLReqVertLayout(getJLReqVertClass(c));
+    JLReqVertLayout layout = getJLReqVertLayout(getJLReqVertClass(c, centered_punct));
     // cwa = align_num * (fwidth - vadv) per ltj-setwidth.lua:269.
     // align_num: 0 (left), 0.5 (middle), 1 (right) — our enum maps to
     // 0, 1, 2; divide by 2 to recover the fractional value.
@@ -391,7 +410,7 @@ int getJLReqVertCwa(lChar32 c, int em_px, int vadv_px)
     // For a font-supplied 2em glyph fwidth == vadv_px → cwa = 0 (the glyph
     // already fills its slot), avoiding the spurious half-em overshoot that a
     // hardcoded vadv = em produced.
-    int fwidth = getJLReqVertSlotWidth(c, em_px, vadv_px);
+    int fwidth = getJLReqVertSlotWidth(c, em_px, vadv_px, centered_punct);
     return (((int)layout.align) * (fwidth - vadv_px)) / 2;
 }
 
@@ -506,6 +525,7 @@ JLReqVertGlueSpec getJLReqVertGlueSpec(JLReqVertClass prev_class, JLReqVertClass
                 case JLREQ_VERT_CLOSE_BRACKET_COMMA: return jfmGlue(0, 0, 0, 0, false, true);
                 case JLREQ_VERT_MIDDLE_DOT:          return jfmGlue(2, 0, 2, 1);
                 case JLREQ_VERT_PERIOD:              return jfmGlue(0, 0, 0, 0, false, true);
+                case JLREQ_VERT_CENTERED_PUNCT:      return jfmNone();
                 case JLREQ_VERT_DASH:
                 case JLREQ_VERT_HALF_DASH:
                 case JLREQ_VERT_EXCLAM_QUEST:
@@ -516,6 +536,7 @@ JLReqVertGlueSpec getJLReqVertGlueSpec(JLReqVertClass prev_class, JLReqVertClass
         case JLREQ_VERT_MIDDLE_DOT:
             switch (next_class) {
                 case JLREQ_VERT_MIDDLE_DOT:          return jfmGlue(4, 0, 2, 1);
+                case JLREQ_VERT_CENTERED_PUNCT:      return jfmGlue(0, 2, 0, 1);
                 // Every other class gets 0.25em around middle dot.
                 default:                             return jfmGlue(2, 0, 2, 1);
             }
@@ -570,6 +591,14 @@ JLReqVertGlueSpec getJLReqVertGlueSpec(JLReqVertClass prev_class, JLReqVertClass
                 case JLREQ_VERT_BOX_DRAWING:         return jfmGlue(0, 0, 0, 0, false, true);
                 default: return jfmNone();
             }
+        case JLREQ_VERT_CENTERED_PUNCT:
+            switch (next_class) {
+                case JLREQ_VERT_KANA_REPEAT:
+                case JLREQ_VERT_CJK_BODY:            return jfmGlue(0, 2, 0, 2, true, false);
+                case JLREQ_VERT_OPEN_BRACKET:        return jfmGlue(0, 2, 0, 1);
+                case JLREQ_VERT_MIDDLE_DOT:          return jfmGlue(0, 2, 0, 1);
+                default: return jfmNone();
+            }
         case JLREQ_VERT_VERT_MARK:    // not in jfm-ujisv; treat as default body
         case JLREQ_VERT_OTHER:
             return jfmNone();
@@ -601,6 +630,7 @@ int getJLReqCjkToNonCjkEighths(JLReqVertClass curr_cls)
         case JLREQ_VERT_COMBINING_MARK:      return 0; // [307]: zero-width combining mark
         case JLREQ_VERT_VERT_MARK:           return 2; // fork-only, treat as body
         case JLREQ_VERT_KANA_REPEAT:         return 2; // [200] inherits [0]
+        case JLREQ_VERT_CENTERED_PUNCT:      return 0; // full-em centered punct already has bottom margin
         case JLREQ_VERT_OTHER:               return 0; // shouldn't happen (both non-CJK)
     }
     return 2;
@@ -624,6 +654,7 @@ int getJLReqNonCjkToCjkEighths(JLReqVertClass next_cls)
         case JLREQ_VERT_COMBINING_MARK:      return 0; // [0]→[307] kern 0
         case JLREQ_VERT_VERT_MARK:           return 2; // fork-only, treat as body
         case JLREQ_VERT_KANA_REPEAT:         return 2; // [200]: no [0]→[200] → xkanjiskip
+        case JLREQ_VERT_CENTERED_PUNCT:      return 0; // full-em centered punct already has top margin
         case JLREQ_VERT_OTHER:               return 0; // shouldn't happen
     }
     return 2;

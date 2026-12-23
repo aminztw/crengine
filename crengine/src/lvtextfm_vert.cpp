@@ -590,7 +590,7 @@ static VertWordLayoutInfo getVerticalWordLayoutInfo( LVFormatter* fmt, formatted
             (word->flags & LTEXT_WORD_IS_TCY) != 0).cjk;
     lChar32 first_char = src->t.text[word->t.start];
     if ( info.cjk )
-        info.jfm_class = getJLReqVertClass(first_char);
+        info.jfm_class = getJLReqVertClass(first_char, fmt->m_pbuffer->centered_vert_punct);
 
     info.effective_width = getVerticalEffectiveTextWidth((int)word->width,
             info.em, info.cjk, info.jfm_class);
@@ -634,7 +634,7 @@ static VertColumnFitChar getVerticalColumnFitChar( LVFormatter* fmt, int index,
     if ( !item.object ) {
         item.cjk = getVerticalTextTraits(fmt->m_text + index, 1, item.cjk, false).cjk;
         if ( item.cjk )
-            item.jfm_class = getJLReqVertClass(fmt->m_text[index]);
+            item.jfm_class = getJLReqVertClass(fmt->m_text[index], fmt->m_pbuffer->centered_vert_punct);
     }
     item.effective_advance = getVerticalEffectiveTextWidth(adv_delta,
             item.em, item.cjk, item.jfm_class);
@@ -2407,7 +2407,7 @@ void drawVerticalEmphasisMarks(
     LVDrawBuf * buf, formatted_line_t * frmline,
     src_text_fragment_t * srcline, formatted_word_t * word,
     LVFont * font, int y, int line_x, const lvRect & clip,
-    const VerticalDrawState & state)
+    const VerticalDrawState & state, bool centered_punct)
 {
     if ( !(srcline->flags & LTEXT_HAS_EXTRA) )
         return;
@@ -2440,7 +2440,7 @@ void drawVerticalEmphasisMarks(
     int total_adv = 0;
     for ( int mc = 0; mc < char_count; mc++ ) {
         lChar32 ch = srcline->t.text[word->t.start + mc];
-        total_adv += em * getJLReqVertLayout(getJLReqVertClass(ch)).width_halves / 2;
+        total_adv += em * getJLReqVertLayout(getJLReqVertClass(ch, centered_punct)).width_halves / 2;
     }
     int clamped_x = word->x;
     if ( clamped_x < state.vert_min_next_x - total_adv )
@@ -2448,7 +2448,7 @@ void drawVerticalEmphasisMarks(
     int adv = 0;
     for ( int mc = 0; mc < char_count; mc++ ) {
         lChar32 ch = srcline->t.text[word->t.start + mc];
-        int slot = em * getJLReqVertLayout(getJLReqVertClass(ch)).width_halves / 2;
+        int slot = em * getJLReqVertLayout(getJLReqVertClass(ch, centered_punct)).width_halves / 2;
         // Center the mark within this char's slot (so a half-em punctuation's
         // mark is not nudged toward the next char).
         int y_mark = y + frmline->x + clamped_x + adv + (slot - em) / 2;
@@ -2692,8 +2692,11 @@ VerticalWordPlacement applyVerticalWordDraw(
     placement.rotated = traits.rotated;
 
     // Set vertical drawFlags (mutually exclusive after the first if).
-    if ( !(word->flags & LTEXT_WORD_IS_TCY) && !word_is_latin_in_vertical )
+    if ( !(word->flags & LTEXT_WORD_IS_TCY) && !word_is_latin_in_vertical ) {
         drawFlags |= LFNT_HINT_IS_VERTICAL;
+        if ( pbuffer->centered_vert_punct )
+            drawFlags |= LFNT_HINT_CENTERED_VERT_PUNCT;
+    }
     if ( word_is_latin_in_vertical )
         drawFlags |= LFNT_HINT_RENDER_ROTATE_FOR_VERTICAL;
     if ( word_is_vert_mark )
@@ -2808,7 +2811,7 @@ VerticalWordPlacement applyVerticalWordDraw(
     }
     JLReqVertClass curr_cjk_class = JLREQ_VERT_OTHER;
     if ( srcline->t.text && word->t.len > 0 ) {
-        curr_cjk_class = getJLReqVertClass(srcline->t.text[word->t.start]);
+        curr_cjk_class = getJLReqVertClass(srcline->t.text[word->t.start], pbuffer->centered_vert_punct);
     }
     // word->x carries the LAYOUT post-pass position, including JFM base glue,
     // xkanjiskip and justification stretch/shrink. getRect() uses word->x to

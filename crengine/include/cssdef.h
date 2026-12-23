@@ -550,7 +550,8 @@ enum css_generic_value_t {
 
 // A few of them are inheritable, most are not.
 #define CSS_CR_HINT_AUTO_TCY                0x00000040
-#define CSS_CR_HINT_INHERITABLE_MASK        (0x0000000E | CSS_CR_HINT_AUTO_TCY)
+#define CSS_CR_HINT_CENTERED_VERT_PUNCT     0x00008000 // -cr-hint: centered-vert-punct (inheritable)
+#define CSS_CR_HINT_INHERITABLE_MASK        (0x0000000E | CSS_CR_HINT_AUTO_TCY | CSS_CR_HINT_CENTERED_VERT_PUNCT)
 #define CSS_CR_HINT_INHERITABLE_EARLY_MASK  0x00800000 // inherited before stylesheets are applied
 
 // Macro for easier checking

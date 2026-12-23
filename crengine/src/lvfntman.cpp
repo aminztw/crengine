@@ -1708,6 +1708,8 @@ protected:
     LVFontVertBodyMetricsCache       _vert_body_metrics_cache;
     lUInt64                          _vert_fe_present_mask = 0;
     bool                             _vert_fe_mask_initialized = false;
+    bool                             _vert_gsub_checked = false;
+    bool                             _has_vert_gsub = false;
     bool           _drawMonochrome;
     hinting_mode_t _hintingMode;
     kerning_mode_t _kerningMode;
@@ -2032,6 +2034,8 @@ public:
         _vert_body_metrics_cache.clear();
         _vert_fe_present_mask = 0;
         _vert_fe_mask_initialized = false;
+        _vert_gsub_checked = false;
+        _has_vert_gsub = false;
         #if USE_HARFBUZZ==1
         _glyph_cache2.clear();
         _width_cache2.clear();
@@ -2052,6 +2056,38 @@ public:
         }
         return (_vert_fe_present_mask & (1ULL << (v - 0xFE10))) != 0;
     }
+
+    #if USE_HARFBUZZ==1
+    inline bool hasVertGSUBFeature() {
+        if (!_vert_gsub_checked) {
+            _vert_gsub_checked = true;
+            _has_vert_gsub = false;
+            if (_hb_font) {
+                hb_face_t * hb_face = hb_font_get_face(_hb_font);
+                if (hb_face) {
+                    hb_tag_t tags[64];
+                    unsigned int start = 0;
+                    for (;;) {
+                        unsigned int count = 64;
+                        unsigned int total = hb_ot_layout_table_get_feature_tags(
+                            hb_face, HB_OT_TAG_GSUB, start, &count, tags);
+                        for (unsigned int i = 0; i < count; i++) {
+                            if (tags[i] == HB_TAG('v','e','r','t')
+                                    || tags[i] == HB_TAG('v','r','t','2')) {
+                                _has_vert_gsub = true;
+                                return true;
+                            }
+                        }
+                        start += count;
+                        if (count == 0 || start >= total)
+                            break;
+                    }
+                }
+            }
+        }
+        return _has_vert_gsub;
+    }
+    #endif
 
     virtual lChar32 getHyphChar() {
         // UNICODE_SOFT_HYPHEN U+00AD was a bad choice: it's supposed to be a control code and may not
@@ -2485,6 +2521,8 @@ public:
 
         #if USE_HARFBUZZ==1
         if (FT_Err_Ok == error) {
+            _vert_gsub_checked = false;
+            _has_vert_gsub = false;
             _hb_vert_origin_cache.clear();
             if (_hb_font)
                 hb_font_destroy(_hb_font);
@@ -3214,6 +3252,8 @@ public:
             // full shaping without filterChar(), and if any .notdef
             // codepoint, re-shape with filterChar()...
             bool is_vertical_subst = (hints & LFNT_HINT_IS_VERTICAL) != 0;
+            bool is_centered_punct = (hints & LFNT_HINT_CENTERED_VERT_PUNCT) != 0;
+            bool prefer_vert_gsub_punct = is_centered_punct && hasVertGSUBFeature();
             bool is_fallback_font = hints & LFNT_HINT_IS_FALLBACK_FONT;
             LVFontRef fallback = is_fallback_font
                 ? getNextFallbackFont(is_vertical_subst)
@@ -3230,8 +3270,15 @@ public:
             // (see getVertPresentationForm).  Font-conditional: only substitute
             // when the font cmap actually contains the FE-form glyph (LuaTeX-ja
             // line 996: `if t.characters[v]`).
+            // When CLReq centered vertical punctuation is enabled and the font
+            // provides OpenType GSUB vert/vrt2, skip pre-substituting U+3001/U+3002
+            // to U+FE11/U+FE12 so TC fonts (e.g. Noto Sans CJK TC) produce their
+            // centered vertical punctuation forms via +vert/+vrt2 instead of
+            // corner-aligned compatibility forms.
             auto subst_for_vert = [&](lChar32 ch) -> lChar32 {
                 if (!is_vertical_subst) return ch;
+                if (prefer_vert_gsub_punct && (ch == 0x3001 || ch == 0x3002))
+                    return ch;
                 lChar32 v = getVertPresentationForm(ch);
                 if (v != ch && hasVertFEGlyph(v))
                     return v;
@@ -3493,13 +3540,13 @@ public:
                                         _hb_font, text, len, glyph_info, hg, glyph_count);
                                     if ( double_dash_advance ) {
                                         advance = FONT_METRIC_TO_PX(double_dash_advance);
-                                    } else if ( getJLReqVertClass(text[hcl]) == JLREQ_VERT_OTHER ) {
+                                    } else if ( getJLReqVertClass(text[hcl], is_centered_punct) == JLREQ_VERT_OTHER ) {
                                         hb_position_t h_adv = hb_font_get_glyph_h_advance(
                                             _hb_font, glyph_info[hg].codepoint);
                                         if ( h_adv > 0 )
                                             advance = FONT_METRIC_TO_PX(h_adv);
                                     } else {
-                                        advance = getJLReqVertSlotWidth(text[hcl], _size, advance);
+                                        advance = getJLReqVertSlotWidth(text[hcl], _size, advance, is_centered_punct);
                                     }
                                 }
                             }
@@ -3519,7 +3566,7 @@ public:
                                 else if ( glyph_pos[hg].x_advance )
                                     advance = abs(FONT_METRIC_TO_PX(glyph_pos[hg].x_advance));
                                 if ( advance > 0 && hcl < len )
-                                    advance = getJLReqVertSlotWidth(text[hcl], _size, advance);
+                                    advance = getJLReqVertSlotWidth(text[hcl], _size, advance, is_centered_punct);
                             }
                             else if ( glyph_pos[hg].x_advance ) {
                                 advance_64 = glyph_pos[hg].x_advance + _synth_weight_strength;
@@ -4674,8 +4721,12 @@ public:
             // all continue to read original codepoints.  HB sees the FE-form
             // when the font has it.
             bool is_vertical_subst_d = (flags & LFNT_HINT_IS_VERTICAL) != 0;
+            bool is_centered_punct = (flags & LFNT_HINT_CENTERED_VERT_PUNCT) != 0;
+            bool prefer_vert_gsub_punct = is_centered_punct && hasVertGSUBFeature();
             auto subst_for_vert_d = [&](lChar32 ch) -> lChar32 {
                 if (!is_vertical_subst_d) return ch;
+                if (prefer_vert_gsub_punct && (ch == 0x3001 || ch == 0x3002))
+                    return ch;
                 lChar32 v = getVertPresentationForm(ch);
                 if (v != ch && hasVertFEGlyph(v))
                     return v;
@@ -5024,13 +5075,13 @@ public:
                             vert_natural_adv = w;
                             lUInt32 ci = glyph_info[i].cluster;
                             if (ci < (lUInt32)len) {
-                                if (getJLReqVertClass(text[ci]) == JLREQ_VERT_OTHER) {
+                                if (getJLReqVertClass(text[ci], is_centered_punct) == JLREQ_VERT_OTHER) {
                                     hb_position_t h_adv = hb_font_get_glyph_h_advance(
                                         _hb_font, glyph_info[i].codepoint);
                                     if (h_adv > 0)
                                         w = FONT_METRIC_TO_PX(h_adv);
                                 } else {
-                                    w = getJLReqVertSlotWidth(text[ci], _size, w);
+                                    w = getJLReqVertSlotWidth(text[ci], _size, w, is_centered_punct);
                                 }
                             }
                         }
@@ -5166,7 +5217,7 @@ public:
                                     lUInt32 cluster_idx = glyph_info[i].cluster;
                                     if (cluster_idx < (lUInt32)len)
                                         cluster_char = text[cluster_idx];
-                                    JLReqVertClass vert_class = getJLReqVertClass(cluster_char);
+                                    JLReqVertClass vert_class = getJLReqVertClass(cluster_char, is_centered_punct);
                                     if (vert_class == JLREQ_VERT_CJK_BODY && !is_vert_mark) {
                                         // Keep all arithmetic in HarfBuzz/FreeType 26.6 units.
                                         // hb_ft_font uses the same load flags as the cached
@@ -5238,13 +5289,31 @@ public:
                                         }
                                     } else {
                                         int cwa = getJLReqVertCwa(cluster_char, _size,
-                                            vert_natural_adv);
+                                            vert_natural_adv, is_centered_punct);
                                         VertGlyphMetrics vm;
                                         if (_vert_metrics_cache.get(_face,
                                                 glyph_info[i].codepoint, vm)) {
                                             int col_center = x + _size / 2;
                                             gx = col_center + vm.origin_x;
                                             gy = y + vm.origin_y + cwa;
+                                            if (vert_class == JLREQ_VERT_CENTERED_PUNCT) {
+                                                // Preserve designer-exact placement when the font's vertical
+                                                // metrics already center the glyph inside the 1em slot (e.g.
+                                                // Noto Sans/Serif CJK TC).  For corner-aligned JP/SC fonts or
+                                                // FE-form fallback glyphs, center the ink in the 1em slot.
+                                                int ink_cx = gx + (int)item->bmp_width / 2;
+                                                int ink_cy = gy + (int)item->bmp_height / 2;
+                                                int slot_cy = y + _size / 2;
+                                                if (abs(ink_cx - col_center) > _size / 8
+                                                        || abs(ink_cy - slot_cy) > _size / 6) {
+                                                    gx = x + (_size - (int)item->bmp_width) / 2;
+                                                    gy = y + (_size - (int)item->bmp_height) / 2;
+                                                }
+                                            }
+                                        } else if (vert_class == JLREQ_VERT_CENTERED_PUNCT) {
+                                            // No vmtx: center the ink directly inside the 1em slot.
+                                            gx = x + (_size - (int)item->bmp_width) / 2;
+                                            gy = y + (_size - (int)item->bmp_height) / 2;
                                         } else {
                                             // No vmtx: bitmap-centre X, slot-edge Y with
                                             // cwa shift. This path is for punctuation and

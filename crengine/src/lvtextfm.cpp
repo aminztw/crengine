@@ -241,6 +241,7 @@ formatted_text_fragment_t * lvtextAllocFormatter( lUInt16 width )
     pbuffer->percent_height_base = -1;
     pbuffer->is_reusable = true;
     pbuffer->light_formatting = false;
+    pbuffer->centered_vert_punct = false;
     int defMode = MAX_IMAGE_SCALE_MUL > 1 ? (ARBITRARY_IMAGE_SCALE_ENABLED==1 ? 2 : 1) : 0;
     int defMult = MAX_IMAGE_SCALE_MUL;
     // mode: 0=disabled, 1=integer scaling factors, 2=free scaling
@@ -2265,6 +2266,8 @@ public:
                         hints |= LFNT_HINT_IS_VERTICAL;
                         hints |= LFNT_HINT_DIRECTION_KNOWN;
                         hints |= LFNT_HINT_DIRECTION_IS_TTB;
+                        if ( m_pbuffer->centered_vert_punct )
+                            hints |= LFNT_HINT_CENTERED_VERT_PUNCT;
                     }
                     else if ( lastDirection ) {
                         hints |= LFNT_HINT_DIRECTION_KNOWN;
@@ -7525,7 +7528,7 @@ void LFormattedText::Draw( LVDrawBuf * buf, int x, int y, ldomMarkedRangeList * 
                     // Fork: extracted vertical-mode emphasis marks (kenten/bouten).
                     if ( is_vertical && !vert_skip_draw ) {
                         drawVerticalEmphasisMarks(buf, frmline, srcline, word, font,
-                            y, line_x, clip, vstate);
+                            y, line_x, clip, vstate, m_pbuffer->centered_vert_punct);
                     }
                     /* To display the added letter spacing % at end of line
                     if (j == frmline->word_count-1 && word->added_letter_spacing ) {
