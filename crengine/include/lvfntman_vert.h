@@ -324,9 +324,9 @@ struct VertGlyphOrigin {
 // Per-face cache of HarfBuzz TTB glyph origins.  hb-ft answers every
 // v-origin query with a full (usually auto-hinted) FT_Load_Glyph, which
 // made it dominate vertical layout and drawing time.  getFont() returns a
-// sub-font of  whose v-origin callback memoizes the parent's
+// sub-font of `parent` whose v-origin callback memoizes the parent's
 // answers, so shaping results stay identical.  clear() must be called
-// before  is destroyed or recreated.
+// before `parent` is destroyed or recreated.
 class LVFontVertOriginCache {
 public:
     LVFontVertOriginCache() : _font(NULL), _cache(NULL) {}

@@ -23002,6 +23002,10 @@ int ldomNode::renderFinalBlock(  LFormattedTextRef & frmtext, RenderRectAccessor
                 || !self_style->background_image.empty());
             bool in_inline_or_table_box = (self_style->display == css_d_table_cell
                 || self_style->display == css_d_table_caption);
+            ldomNode* anc_stack[64];
+            int anc_count = 0;
+            LVArray<ldomNode*> anc_overflow;
+            ldomNode* stopped_at = NULL;
             for (ldomNode* cur = getParentNode(); cur != NULL && cur->isElement(); cur = cur->getParentNode()) {
                 lUInt16 cur_id = cur->getNodeId();
                 // Stop accumulating bvo when we hit the ruby inline box.
@@ -23014,10 +23018,33 @@ int ldomNode::renderFinalBlock(  LFormattedTextRef & frmtext, RenderRectAccessor
                     ldomNode * p = cur->getParentNode();
                     if (p) {
                         css_style_ref_t ps = p->getStyle();
-                        if (!ps.isNull() && ps->display == css_d_ruby)
+                        if (!ps.isNull() && ps->display == css_d_ruby) {
+                            stopped_at = cur;
                             break;
+                        }
                     }
                 }
+                if (anc_count < 64)
+                    anc_stack[anc_count++] = cur;
+                else
+                    anc_overflow.add(cur);
+            }
+            // Resolve ancestor writing-mode top-down in O(depth) so inheriting
+            // horizontal wrappers above a vertical block keep their true axis.
+            css_writing_mode_t inherited_wm = wm;
+            if (stopped_at) {
+                for (ldomNode* p = stopped_at; p != NULL && p->isElement(); p = p->getParentNode()) {
+                    css_style_ref_t ps = p->getStyle();
+                    if (!ps.isNull() && ps->writing_mode != css_wm_inherit) {
+                        inherited_wm = ps->writing_mode;
+                        break;
+                    }
+                }
+            }
+            int total_anc = anc_count + anc_overflow.length();
+            for (int ai = total_anc - 1; ai >= 0; ai--) {
+                ldomNode* cur = (ai < anc_count) ? anc_stack[ai] : anc_overflow[ai - anc_count];
+                lUInt16 cur_id = cur->getNodeId();
                 int cur_rm = cur->getRendMethod();
                 if (cur_rm >= erm_table) {
                     in_inline_or_table_box = true;
@@ -23025,8 +23052,10 @@ int ldomNode::renderFinalBlock(  LFormattedTextRef & frmtext, RenderRectAccessor
                 RenderRectAccessor cur_fmt(cur);
                 css_style_ref_t cur_style = cur->getStyle();
                 css_writing_mode_t cur_writing_mode = cur_style->writing_mode;
-                if (cur_writing_mode == css_wm_inherit)
-                    cur_writing_mode = wm;
+                if (cur_writing_mode != css_wm_inherit)
+                    inherited_wm = cur_writing_mode;
+                else
+                    cur_writing_mode = inherited_wm;
                 CSSLogical curL(cur_writing_mode);
                 bvo += cur_fmt.getX();
                 int cur_brd_ie = measureBorder(cur, curL.brdIE());
