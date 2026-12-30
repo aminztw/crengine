@@ -631,6 +631,10 @@ static VertColumnFitChar getVerticalColumnFitChar( LVFormatter* fmt, int index,
         return item;
     }
 
+    if ( !item.object && (fmt->m_flags[index] & LCHAR_IS_CLUSTER_TAIL) ) {
+        item.effective_advance = 0;
+        return item;
+    }
     if ( !item.object ) {
         item.cjk = getVerticalTextTraits(fmt->m_text + index, 1, item.cjk, false).cjk;
         if ( item.cjk )

@@ -3224,7 +3224,7 @@ void alignLineHorizontal( LVFormatter* fmt, formatted_line_t * frmline, int alig
             lUInt32 drawFlags = (prev_src->flags & LTEXT_TD_MASK)
                               | (WORD_FLAGS_TO_FNT_FLAGS(prev_word->flags))
                               | (prev_word->flags & LTEXT_WORD_IS_FLEXIBLE_WIDTH_CJK ? LFNT_HINT_CJK_ALTERED_WIDTH : 0)
-                              | ((prev_word->flags & LTEXT_WORD_IS_CJK && fmt->m_pbuffer->cjk_width_scale_percent != 100) ? LFNT_HINT_CJK_SCALED_WIDTH : 0);
+                              | ((prev_word->flags & LTEXT_WORD_IS_CJK && prev_word->t.len == 1 && fmt->m_pbuffer->cjk_width_scale_percent != 100) ? LFNT_HINT_CJK_SCALED_WIDTH : 0);
             prev_font->DrawTextString(
                 &overBuf,
                 prev_word->x,
@@ -3239,14 +3239,14 @@ void alignLineHorizontal( LVFormatter* fmt, formatted_line_t * frmline, int alig
                 prev_src->letter_spacing + prev_word->added_letter_spacing,
                 prev_word->width,
                 0,
-                ((prev_word->flags & LTEXT_WORD_IS_CJK && fmt->m_pbuffer->cjk_width_scale_percent != 100) ?  fmt->m_pbuffer->cjk_width_scale_percent : -1)
+                ((prev_word->flags & LTEXT_WORD_IS_CJK && prev_word->t.len == 1 && fmt->m_pbuffer->cjk_width_scale_percent != 100) ?  fmt->m_pbuffer->cjk_width_scale_percent : -1)
             );
             // Draw the word on the right
             overBuf.DrawingRight();
             drawFlags = (src->flags & LTEXT_TD_MASK)
                       | (WORD_FLAGS_TO_FNT_FLAGS(word->flags))
                       | (word->flags & LTEXT_WORD_IS_FLEXIBLE_WIDTH_CJK ? LFNT_HINT_CJK_ALTERED_WIDTH : 0)
-                      | ((word->flags & LTEXT_WORD_IS_CJK && fmt->m_pbuffer->cjk_width_scale_percent != 100) ? LFNT_HINT_CJK_SCALED_WIDTH : 0);
+                      | ((word->flags & LTEXT_WORD_IS_CJK && word->t.len == 1 && fmt->m_pbuffer->cjk_width_scale_percent != 100) ? LFNT_HINT_CJK_SCALED_WIDTH : 0);
             font->DrawTextString(
                 &overBuf,
                 word->x,
@@ -3261,7 +3261,7 @@ void alignLineHorizontal( LVFormatter* fmt, formatted_line_t * frmline, int alig
                 src->letter_spacing + word->added_letter_spacing,
                 word->width,
                 0,
-                ((word->flags & LTEXT_WORD_IS_CJK && fmt->m_pbuffer->cjk_width_scale_percent != 100) ?  fmt->m_pbuffer->cjk_width_scale_percent : -1)
+                ((word->flags & LTEXT_WORD_IS_CJK && word->t.len == 1 && fmt->m_pbuffer->cjk_width_scale_percent != 100) ?  fmt->m_pbuffer->cjk_width_scale_percent : -1)
             );
             // Get the distance
             int distance = overBuf.getDistance();
@@ -4199,8 +4199,8 @@ void addLineHorizontal( LVFormatter* fmt, int start, int end, int x, src_text_fr
                               || (scriptChanged && !(fmt->m_flags[i-1] & fmt->m_flags[i] & LCHAR_AUTO_TCY))
                               || isToIgnore
                               || ((fmt->m_flags[i] ^ fmt->m_flags[i-1]) & LCHAR_AUTO_TCY)
-                              || (fmt->m_flags[wstart] & LCHAR_IS_CJK) // a CJK char makes its own word
-                              || (fmt->m_flags[i] & LCHAR_IS_CJK) // a CJK char ends previous word
+                              || ((fmt->m_flags[wstart] & LCHAR_IS_CJK) && !(fmt->m_flags[i] & LCHAR_IS_CLUSTER_TAIL)) // a CJK char (or cluster) makes its own word
+                              || ((fmt->m_flags[i] & LCHAR_IS_CJK) && !(fmt->m_flags[i] & LCHAR_IS_CLUSTER_TAIL)) // a CJK char ends previous word (unless continuing a cluster)
                              ) ) {
                 // New HTML source node, space met just before, last word, or CJK char:
                 // create and add new word with chars from wstart to i-1
@@ -4606,7 +4606,16 @@ void addLineHorizontal( LVFormatter* fmt, int start, int end, int x, src_text_fr
                         word->distinct_glyphs += tailing_spaces;
                     }
 
-                    if ( i - wstart == 1 && (fmt->m_flags[wstart] & LCHAR_IS_CJK) ) {
+                    bool is_cjk_cluster = (fmt->m_flags[wstart] & LCHAR_IS_CJK) != 0;
+                    if ( is_cjk_cluster && i - wstart > 1 ) {
+                        for ( int j = wstart + 1; j < i; j++ ) {
+                            if ( !(fmt->m_flags[j] & LCHAR_IS_CLUSTER_TAIL) ) {
+                                is_cjk_cluster = false;
+                                break;
+                            }
+                        }
+                    }
+                    if ( is_cjk_cluster ) {
                         word->flags |= LTEXT_WORD_IS_CJK;
                     }
 
@@ -4741,6 +4750,16 @@ void addLineHorizontal( LVFormatter* fmt, int start, int end, int x, src_text_fr
                         word->min_width = word->width;
                         word->flags |= LTEXT_WORD_CAN_HYPH_BREAK_LINE_AFTER;
                     }
+                    else if ( lastWord && i < fmt->m_length && (fmt->m_flags[i] & LCHAR_IS_CLUSTER_TAIL) ) {
+                        // A forced wrap cut inside a multi-char HarfBuzz cluster (e.g. an
+                        // OpenType S2T ligature/MultipleSubst phrase): re-measure this prefix
+                        // without the trailing cluster chars so its advance matches what Draw renders.
+                        int new_width;
+                        if ( fmt->measureWord(word, new_width) ) {
+                            word->width = new_width;
+                            word->min_width = word->width;
+                        }
+                    }
 
                     bool preformatted = srcline->flags & LTEXT_FLAG_PREFORMATTED;
                     if ( fmt->m_flags[i-1] & LCHAR_IS_SPACE ) {
@@ -4789,7 +4808,7 @@ void addLineHorizontal( LVFormatter* fmt, int start, int end, int x, src_text_fr
                         bool can_add_space_before = true;
                         bool can_add_space_after = true;
                         // But if flexible, these depend on the context
-                        if ( (fmt->m_flags[wstart] & LCHAR_IS_FLEXIBLE_WIDTH_CJK) ) {
+                        if ( i - wstart == 1 && (fmt->m_flags[wstart] & LCHAR_IS_FLEXIBLE_WIDTH_CJK) ) {
                             // We provide this line start and end as the start and end
                             wa8 = fmt->getFlexibleCJKWidthAdjustment(wstart, start, end, can_add_space_before, can_add_space_after);
                         }
@@ -5744,10 +5763,11 @@ void processParagraphHorizontal( LVFormatter* fmt, int start, int end, bool isLa
                 #if (USE_LIBUNIBREAK==1)
                 // Note: with libunibreak, we can't assume anymore that LCHAR_ALLOW_WRAP_AFTER is synonym to IS_SPACE.
                 if (flags & LCHAR_ALLOW_WRAP_AFTER) {
-                    if (flags & LCHAR_DEPRECATED_WRAP_AFTER) {
+                    if ( (flags & LCHAR_DEPRECATED_WRAP_AFTER)
+                            || (i + 1 < fmt->m_length && (fmt->m_flags[i+1] & LCHAR_IS_CLUSTER_TAIL)) ) {
                         // Allowed by libunibreak, but prevented by "white-space: nowrap" on
-                        // this text node parent. Store this opportunity as lastDeprecatedWrap,
-                        // that we will use only if no lastNormalWrap found.
+                        // this text node parent, or falling inside a multi-char HarfBuzz cluster.
+                        // Store this opportunity as lastDeprecatedWrap, used only if no lastNormalWrap found.
                         lastDeprecatedWrap = i;
                     }
                     else {
@@ -7388,7 +7408,7 @@ void LFormattedText::Draw( LVDrawBuf * buf, int x, int y, ldomMarkedRangeList * 
                             y0 = line_y + (frmline->baseline - font->getBaseline()) + word->y;
                         }
                         w = h = 0; // unused
-                        if ( word->flags & LTEXT_WORD_IS_CJK && m_pbuffer->cjk_width_scale_percent != 100 ) {
+                        if ( word->flags & LTEXT_WORD_IS_CJK && word->t.len == 1 && m_pbuffer->cjk_width_scale_percent != 100 ) {
                             // We want the glyph drawn in the middle of the scaled width: delegate this
                             // to font->DrawTextString() (this simplifies a lot cjk width handling, as we
                             // don't need to consider it as spacing added on the right of glyph, and the
