@@ -99,6 +99,7 @@ void applyVerticalTcyWord(
     formatted_word_t * word, LVFont * font);
 void trimVerticalLineEndSpaces(
     src_text_fragment_t * srcline, formatted_word_t * word);
+bool isVerticalRotatedWord( LVFormatter * fmt, formatted_word_t * word );
 
 // Adjust frmline->width / height for vertical-mode lines (defined in
 // lvtextfm_vert.cpp).  In vertical-rl/lr the column WIDTH on screen lives

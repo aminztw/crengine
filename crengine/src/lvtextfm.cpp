@@ -3159,6 +3159,13 @@ void alignLineHorizontal( LVFormatter* fmt, formatted_line_t * frmline, int alig
             if ( prev_word->src_text_index == word->src_text_index ) { // same text node
                 continue;
             }
+            if ( is_vert && !(isVerticalRotatedWord(fmt, prev_word)
+                    && isVerticalRotatedWord(fmt, word)) ) {
+                // The overlap is measured on horizontal ink, which only matches
+                // the column for sideways words: upright CJK and TCY have their
+                // spacing resolved by alignLineHorizontalVerticalPostPass().
+                continue;
+            }
             if ( prev_word->distinct_glyphs <= 0 || word->distinct_glyphs <= 0 ) {
                 // Image, inline box, or cursive word on either side: don't do any correction.
                 // todo: we should check for overlap if only one word is cursive and the other not
