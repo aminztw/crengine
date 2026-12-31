@@ -2642,7 +2642,10 @@ VerticalWordPlacement applyVerticalWordDraw(
         int em_x = line_x - frmline->height + (frmline->height - em) / 2;
         placement.x = em_x + (em - tcy_run_width) / 2;
         int y_slot_start = y + frmline->x + clamped_x;
-        placement.y = y_slot_start + (em - font->getHeight()) / 2;
+        // DrawTextString() puts the baseline at y + getBaseline(), below any
+        // line gap the font declares: centre the capital/digit height instead.
+        placement.y = y_slot_start - font->getBaseline()
+                + (em + font->getExtraMetric(font_metric_cap_height)) / 2;
         // Match the layout's TCY slot extent. Following words already carry
         // their resolved xkanjiskip/JFM spacing in word->x.
         int tcy_adv = (int)word->width > 0 ? (int)word->width : em;
